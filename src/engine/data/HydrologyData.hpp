@@ -151,6 +151,7 @@ struct AquiferStore {
 struct LidControlStore {
     std::vector<std::vector<LidNodeLayer>> node_layers;
     std::vector<LidNodeVegetation>         node_vegetation;  ///< per control, NODE only
+    std::vector<LidNodeIrrigation>         node_irrigation;  ///< per control, NODE only
     /**
      * @brief Count LidControlStore rows from the names column.
      * @return names.size() converted to int; no parallel-column or reference-validity checks.
