@@ -133,6 +133,7 @@ struct LidNodeState {
     double irrigation_total = 0.0; ///< ft3, cumulative irrigation applied
     int irrigation_events = 0;     ///< number of doses
     long irrigation_last_day = -1; ///< whole-day index of the last daily check
+    bool veg_law = false;          ///< VEGETAT law active: ET feeds from canopy + SURFACE/MEDIA only (no aggregate, no mobile water)
 };
 enum class LidNodeBottom { Current = 0, Sealed = 1, MeshAquifer = 2 };
 struct LidNodeConfig {
