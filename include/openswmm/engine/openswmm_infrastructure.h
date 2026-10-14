@@ -1382,6 +1382,27 @@ SWMM_ENGINE_API int swmm_lid_node_state_count(SWMM_Engine engine, int node);
 SWMM_ENGINE_API int swmm_lid_node_state_get(SWMM_Engine engine, int node, int row, int* layer,
                                             double* bottom, double* top, double* moisture);
 /**
+ * @brief Read the UrbanEVA vegetation-law ledgers of a storage-node LID.
+ *
+ * Fork rows (urbaneva). Values are in project volume units: the water on the canopy now, and the
+ * cumulative canopy (interception) evaporation, SURFACE/MEDIA evaporation and transpiration, and
+ * irrigation applied. All are zero on a node without the VEGETAT row. capillary_rise is always
+ * zero: the fork's node-LID aquifer coupling is not carried on swmm6_rel.
+ *
+ * @param[in] engine Non-null live engine; caller serializes access.
+ * @param[in] node Zero-based existing storage node index.
+ * @param[out] canopy_volume Non-null water on the canopy, ft3/m3.
+ * @param[out] canopy_evap Non-null cumulative canopy evaporation, ft3/m3.
+ * @param[out] media_evap Non-null cumulative SURFACE/MEDIA evaporation and transpiration, ft3/m3.
+ * @param[out] irrigation Non-null cumulative irrigation applied, ft3/m3.
+ * @param[out] capillary_rise Non-null; always 0 on this branch.
+ * @return SWMM_OK; SWMM_ERR_BADHANDLE for null engine, SWMM_ERR_BADINDEX for a non-storage node,
+ *     or SWMM_ERR_BADPARAM for null outputs.
+ */
+SWMM_ENGINE_API int swmm_lid_node_ledger_get(SWMM_Engine engine, int node, double* canopy_volume,
+                                             double* canopy_evap, double* media_evap,
+                                             double* irrigation, double* capillary_rise);
+/**
  * @brief Read one Richards cell's pressure, total head and complete water volume.
  *
  * Requires an initialized Richards storage profile; classical formulation returns BADPARAM. No
