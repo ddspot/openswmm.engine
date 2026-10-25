@@ -1669,6 +1669,11 @@ std::string SurfaceRouter2D::saveCheckpoint(const SimulationContext& ctx,
 std::string SurfaceRouter2D::checkpointBytes(const SimulationContext& ctx,
                                              std::string& result) const {
     try {
+        // Fork (UrbanEVA): the vegetated mesh cells' canopy store and pending irrigation are in
+        // no archive yet, so a restart would lose that water.
+        if (vegetation_.active())
+            return "Vegetated mesh cells ([2D_VEGETATION] / [2D_IRRIGATION]) hold canopy and "
+                   "irrigation state that no checkpoint carries yet.";
         if (live_passive_exchange_ || paired_water_checkpoint_)
             return liveCheckpointBytes(ctx, result);
         const auto error = sourceBoundary(ctx);

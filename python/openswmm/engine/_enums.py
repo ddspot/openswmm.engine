@@ -1735,6 +1735,7 @@ class GroundwaterLedger(IntEnum):
     REJECT = 13
     BOUNDARY_IN = 14
     BOUNDARY_OUT = 15
+    IRRIGATION = 64  # fork: [2D_IRRIGATION] (fork ids from 64 up)
 
 
 class GroundwaterZone(IntEnum):

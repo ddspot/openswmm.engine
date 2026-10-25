@@ -1035,6 +1035,9 @@ SWMM_ENGINE_API int swmm_gw2d_get_ledger(SWMM_Engine engine, int term, double* v
     case SWMM_GW2D_LED_LINK:
         *value = st.led_link;
         break; // G-X3
+    case SWMM_GW2D_LED_IRRIGATION:
+        *value = st.led_irrigation;
+        break; // fork: [2D_IRRIGATION]
     default:
         return SWMM_ERR_BADPARAM;
     }

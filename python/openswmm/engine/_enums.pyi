@@ -1375,6 +1375,7 @@ class GroundwaterLedger(IntEnum):
     REJECT = 13
     BOUNDARY_IN = 14
     BOUNDARY_OUT = 15
+    IRRIGATION = 64
 
 
 class GroundwaterZone(IntEnum):

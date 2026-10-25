@@ -1321,6 +1321,10 @@ struct SimulationContext {
         double routing_evap_loss = 0.0;
         double routing_seep_loss = 0.0;
         double routing_init_storage = 0.0;
+        /// Fork ([2D_IRRIGATION]): water drawn from [STORAGE] nodes as irrigation
+        /// for vegetated mesh cells (ft³) — an outflow of the 1D system that
+        /// the 2D aquifer books arriving as `led_irrigation`.
+        double routing_irrigation_out = 0.0;
         double routing_final_storage = 0.0;
 
         /// The eleven routing flow terms above (dry weather, wet weather,
@@ -1578,7 +1582,8 @@ struct SimulationContext {
                               routing_link_gw_inflow + // G-X4
                               routing_rdii + routing_external + routing_init_storage;
             double total_out = routing_flooding + routing_coupling_out + routing_outflow +
-                               routing_evap_loss + routing_seep_loss + routing_final_storage;
+                               routing_evap_loss + routing_seep_loss + routing_irrigation_out +
+                               routing_final_storage; // fork: + [2D_IRRIGATION] draw
             return (total_in > 0.0) ? (total_in - total_out) / total_in : 0.0;
         }
 
@@ -1590,7 +1595,8 @@ struct SimulationContext {
         double routing_report_error() const {
             const auto& rr = routing_report;
             double tin = routing_init_storage + rr[1] + rr[4] + rr[3];
-            double tout = routing_final_storage + rr[6] + rr[7] + rr[9] + rr[10];
+            double tout = routing_final_storage + rr[6] + rr[7] + rr[9] + rr[10] +
+                          routing_irrigation_out; // fork: [2D_IRRIGATION] draw
             if (rr[0] >= 0.0)
                 tin += rr[0];
             else
@@ -1764,6 +1770,11 @@ struct SimulationContext {
         double canopy_intercepted    = 0.0;
         double canopy_evap_out       = 0.0;
         double canopy_storage        = 0.0;
+        /// Fork ([2D_IRRIGATION]): irrigation delivered to vegetated cells
+        /// (m³, cumulative; it enters the aquifer column, not the surface) and
+        /// the number of doses.
+        double irrigation_in         = 0.0;
+        long   irrigation_events     = 0;
         bool   active                = false;///< True if the 2D module ran
 
         // Cumulative marcher statistics (published by SurfaceRouter2D at

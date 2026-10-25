@@ -1104,6 +1104,14 @@ public:
     /// 0 = the top σ-layer: ROOT_DEPTH arrives with port step 2 (root
     /// uptake on the implicit column).
     double rootDepth() const noexcept { return 0.0; }
+    /// Fork ([2D_IRRIGATION]): the thickness the root-zone θ of `rootZoneTheta`
+    /// averages over — `min(root_depth, L)` on a SIGMA column, the top layer
+    /// without ROOT_DEPTH, the whole unsaturated zone on the other closures (m).
+    double rootZoneThickness(int cell, double root_depth_m) const noexcept;
+    /// Fork ([2D_IRRIGATION]): irrigation water (m³) delivered to the cell,
+    /// gathered at its next firing into the top inflow and booked as
+    /// `led_irrigation` (the `lacc` pattern).
+    void bookIrrigation(int cell, double vol_m3) noexcept;
     /// Mean water content of the root zone of `cell`: the σ-layers within
     /// `root_depth_m` of the ground (overlap-weighted; the top layer when
     /// `root_depth_m` ≤ 0) under SIGMA, the bulk store under the others.

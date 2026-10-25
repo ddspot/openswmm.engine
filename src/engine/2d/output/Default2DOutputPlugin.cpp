@@ -2118,6 +2118,7 @@ int Default2DOutputPlugin::finalize(const SimulationContext& ctx) {
             writeScalar(grp, "link_in", g.led_link); // G-X3: conduit seepage
             writeScalar(grp, "lateral_in", g.led_lateral);
             writeScalar(grp, "recharge", g.led_recharge);
+            writeScalar(grp, "irrigation_in", g.led_irrigation); // fork: [2D_IRRIGATION]
             writeScalar(grp, "capillary_rise", g.led_caprise);
             writeScalar(grp, "deep_out", g.led_deep);
             writeScalar(grp, "node_out", g.led_node);

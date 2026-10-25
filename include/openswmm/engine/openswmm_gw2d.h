@@ -236,6 +236,9 @@ SWMM_ENGINE_API int swmm_gw2d_boundary_species(SWMM_Engine engine, int index, in
 #define SWMM_GW2D_LED_BOUNDARY_OUT 15 /**< Gross boundary outflow; included in LATERAL. */
 #define SWMM_GW2D_LED_SOURCE_OUT 12   /**< Actual availability-limited extraction, m3. */
 #define SWMM_GW2D_LED_LINK 10         /**< G-X3: conduit seepage delivered in */
+/* Fork (UrbanEVA): ids from 64 up are reserved for fork ledgers so they never
+ * collide with upstream additions. */
+#define SWMM_GW2D_LED_IRRIGATION 64 /**< [2D_IRRIGATION] delivered in from 1D storage nodes, m3 */
 
 /* ---- T7.5: the transported tuple (read-only results) --------------------- */
 
