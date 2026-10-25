@@ -259,6 +259,8 @@ void SubsurfaceSolver::resolveRows(const MeshData& mesh, const GwUnitFactors& uf
                     static_cast<int8_t>(r.closure_set ? r.closure : options_.closure);
                 if (r.hg0 >= 0.0)
                     state_.hg[u] = std::min(r.hg0 * uf.length, state_.zs[u]);
+                if (r.boundary_et >= 0) // fork: BOUNDARY_ET NO
+                    state_.no_boundary_et[u] = r.boundary_et == 0 ? 1 : 0;
             }
         }
     }
@@ -2910,7 +2912,8 @@ void SubsurfaceSolver::fireCell(int i, double dt, SurfaceStateData& surf, double
     state_.qplus_last[u] = q_in;
 
     // Surface-cadence demand has already paid actual surface evaporation.
-    const bool et_boundary = et_boundary_;
+    // Fork: BOUNDARY_ET NO on the aquifer row (a sealed surface) drops this cell's share.
+    const bool et_boundary = et_boundary_ && !state_.no_boundary_et[u];
     const double budget = options_.per_subcatch
                               ? std::max(0.0, surf.exposedEvaporation(i)) * A * dt
                               : takeClockAmount(i, GwSlot::et, state_.et_pending, u);

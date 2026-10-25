@@ -515,6 +515,13 @@ std::string parseAquiferLine(const std::vector<std::string>& tokens,
         } else if (iequals(k, "M_LAYERS")) {
             if (!inum(v, r.m_layers) || r.m_layers < 2 || r.m_layers > 128)
                 return "M_LAYERS must be 2..128: " + v;
+        } else if (iequals(k, "BOUNDARY_ET")) { // fork: sealed surfaces
+            if (iequals(v, "NO"))
+                r.boundary_et = 0;
+            else if (iequals(v, "YES"))
+                r.boundary_et = 1;
+            else
+                return "BOUNDARY_ET must be YES or NO: " + v;
         } else {
             return "unknown keyword: " + k;
         }
@@ -1783,6 +1790,7 @@ SurfaceOwnershipPreview resolveSurfaceOwnership(const SimulationContext& ctx, co
         for (double v : {r.Ks, r.zs, r.theta_s, r.theta_r, r.alpha, r.psi_b, r.lambda, r.vg_n,
                          r.vg_L, r.c_loss, r.hg0})
             hashValue(v);
+        hashValue(r.boundary_et); // fork: BOUNDARY_ET NO
     }
     for (const auto& r : cfg.surface_owners)
         hashValue(r.subcatch);
@@ -2226,6 +2234,10 @@ void writeSubsurfaceSections(const SubsurfaceConfig& cfg,
                 opt("M_LAYERS", std::to_string(r.m_layers));
             while (!line.empty() && line.back() == ' ')
                 line.pop_back();
+            if (r.boundary_et == 0)
+                opt("BOUNDARY_ET", "NO"); // fork: sealed surfaces
+            else if (r.boundary_et == 1)
+                opt("BOUNDARY_ET", "YES");
             out += line;
             out += '\n';
         }
