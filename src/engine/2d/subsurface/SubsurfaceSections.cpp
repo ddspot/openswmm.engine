@@ -205,6 +205,32 @@ std::string parseAquiferOptionsLine(const std::vector<std::string>& tokens,
 }
 
 // ---------------------------------------------------------------------------
+// [2D_DEPRESSION]  (fork: per-cell depression storage)
+// ---------------------------------------------------------------------------
+
+std::string parseDepressionLine(const std::vector<std::string>& tokens,
+                                std::vector<GwDepressionRow>& rows) {
+    GwDepressionRow r;
+    std::size_t at = 0;
+    if (tokens[0] == "*") { r.scope = 0; at = 1; }
+    else if (iequals(tokens[0], "TAG")) {
+        if (tokens.size() < 2) return "TAG needs a name";
+        r.scope = 1; r.tag = tokens[1]; at = 2;
+    } else if (iequals(tokens[0], "CELL")) {
+        int n = 0;
+        if (tokens.size() < 2 || !inum(tokens[1], n) || n < 1) return "CELL needs a 1-based index";
+        r.scope = 2; r.cell = n - 1; at = 2;
+    } else {
+        return "row must start with CELL, TAG or '*': " + tokens[0];
+    }
+    if (at >= tokens.size()) return "missing Depth";
+    if (!num(tokens[at], r.depth) || !(r.depth >= 0.0)) return "invalid Depth (>= 0): " + tokens[at];
+    if (at + 1 < tokens.size()) return "unexpected token: " + tokens[at + 1];
+    rows.push_back(r);
+    return {};
+}
+
+// ---------------------------------------------------------------------------
 // [2D_IRRIGATION]  (fork: UrbanEVA irrigation on the vegetated mesh cell)
 // ---------------------------------------------------------------------------
 
@@ -470,6 +496,12 @@ void registerSubsurfaceSections(SubsurfaceConfig& cfg,
         for(const auto& raw:lines){const auto t=input::Tokenizer::tokenize(raw);if(t.empty())continue;
             const auto error=parseVegetationLine(t,cfg.vegetation);
             if(!error.empty()){ctx.error_code=5;ctx.error_message="[2D_VEGETATION] "+error;return;}
+        }
+    });
+    registry.register_custom("2D_DEPRESSION",[&cfg](SimulationContext& ctx,const std::vector<std::string>& lines){
+        for(const auto& raw:lines){const auto t=input::Tokenizer::tokenize(raw);if(t.empty())continue;
+            const auto error=parseDepressionLine(t,cfg.depression);
+            if(!error.empty()){ctx.error_code=5;ctx.error_message="[2D_DEPRESSION] "+error;return;}
         }
     });
     registry.register_custom("2D_IRRIGATION",[&cfg](SimulationContext& ctx,const std::vector<std::string>& lines){
@@ -941,6 +973,7 @@ SurfaceOwnershipPreview resolveSurfaceOwnership(const SimulationContext& ctx,con
     hashValue(cfg.options.wilting_suction);hashValue(cfg.options.c_gw);hashValue(cfg.options.c_col);hashValue(cfg.options.root_depth);hashValue(cfg.options.thin_column);
     for(const auto& r:cfg.rows){for(double v:{r.Ks,r.zs,r.theta_s,r.theta_r,r.alpha,r.psi_b,r.lambda,r.vg_n,r.vg_L,r.c_loss,r.hg0})hashValue(v);hashValue(r.boundary_et);}
     for(const auto& r:cfg.vegetation){hashValue(r.scope);hashValue(r.tag);hashValue(r.cell);for(double v:{r.laimean,r.kc,r.sl,r.nfc,r.fc,r.wp,r.ks[0],r.ks[1],r.ks[2]})hashValue(v);hashValue(r.lai_pattern);hashValue(r.kc_pattern);}
+    for(const auto& r:cfg.depression){hashValue(r.scope);hashValue(r.tag);hashValue(r.cell);hashValue(r.depth);}
     for(const auto& r:cfg.irrigation){hashValue(r.scope);hashValue(r.tag);hashValue(r.cell);hashValue(r.depletion);hashValue(r.coeff);hashValue(r.pattern);hashValue(r.source);hashValue(r.hour);}
     for(const auto& r:cfg.surface_owners)hashValue(r.subcatch);
     for(std::size_t i=0;i<mesh.vx.size();++i){hashValue(mesh.vx[i]);hashValue(mesh.vy[i]);hashValue(mesh.vz[i]);}
@@ -1177,6 +1210,20 @@ void writeSubsurfaceSections(const SubsurfaceConfig& cfg,
             if (r.ks[0] != 1.0 || r.ks[1] != 1.0 || r.ks[2] != 1.0)
                 line += "KS " + fmt(r.ks[0]) + " " + fmt(r.ks[1]) + " " + fmt(r.ks[2]) + " ";
             while (!line.empty() && line.back() == ' ') line.pop_back();
+            out += line; out += '\n';
+        }
+    }
+
+    if (!cfg.depression.empty()) {
+        out += "\n[2D_DEPRESSION]\n";
+        out += ";;Scope           Depth\n";
+        for (const auto& r : cfg.depression) {
+            std::string line;
+            if      (r.scope == 0) line = "*";
+            else if (r.scope == 1) line = "TAG  " + r.tag;
+            else                   line = "CELL " + std::to_string(r.cell + 1);
+            line.append(std::max<int>(1, 18 - int(line.size())), ' ');
+            line += fmt(r.depth);
             out += line; out += '\n';
         }
     }

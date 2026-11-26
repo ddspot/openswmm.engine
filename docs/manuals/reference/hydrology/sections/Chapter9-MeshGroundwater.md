@@ -319,6 +319,15 @@ flux it carries is already bounded by the positivity share, so a step that is fo
 for it oscillates within the layer's own store and conserves; the floor caps the cost, not the
 mass.
 
+**Depression storage (same fork, `[2D_DEPRESSION]`).** A row `scope Depth` (project rain-depth
+units) gives the cells in scope a depression store — SWMM's `S-Imperv` / `S-Perv` on the mesh. Each
+step the rain reaching the cell (after the canopy, if the cell is vegetated) fills the store first;
+only the overflow enters the surface budget. The store empties by evaporation at the climate rate and
+by nothing else: it does not infiltrate and does not route. It is reported beside the 2D surface
+continuity block (Depression Capture / Evap / Stored), outside its balance. Intended for sealed cells
+(roofs, pavements; 1.5 mm is the Halle recipe), whose surface otherwise drains to nothing before
+evaporation acts. On infiltrating cells the store would withhold water from the soil, so leave them at 0.
+
 **Sealed surfaces (same fork, `BOUNDARY_ET NO` on a `[2D_AQUIFER]` row).** A roof or pavement cell
 is `[2D_INFILTRATION] <cell> NONE` for its water, but under `GW_ET BOUNDARY_ET / BOTH` the column
 beneath it would still meet the cell's evaporative demand as if the surface were open soil (on a

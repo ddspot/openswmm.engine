@@ -1260,6 +1260,11 @@ void DefaultReportPlugin::write_results(std::FILE* f,
         }
         // Fork ([2D_IRRIGATION]): doses delivered to the cells' columns (they
         // enter the aquifer ledger as Irrigation Inflow, not the surface).
+        if (mb2.depression_captured > 0.0) {
+            row2("  (Depression Capture) ...", mb2.depression_captured);
+            row2("  (Depression Evap) ......", mb2.depression_evap_out);
+            row2("  (Depression Stored) ....", mb2.depression_storage);
+        }
         if (mb2.irrigation_in > 0.0) {
             row2("  (Cell Irrigation In) ...", mb2.irrigation_in);
             std::fprintf(f, "\n  %s%14ld", "  (Cell Irrigation Doses) .", mb2.irrigation_events);

@@ -19,13 +19,31 @@ namespace openswmm::twoD {
 std::string MeshVegetation::initialize(const MeshData& mesh, const SubsurfaceConfig& cfg, const GwUnitFactors& uf,
                                        const SimulationContext& ctx, const SubsurfaceSolver& gw,
                                        std::vector<std::string>& warnings) {
-    active_ = false;
-    if (cfg.vegetation.empty()) return {};
-    if (!gw.active()) return "[2D_VEGETATION] needs a [2D_AQUIFER] column under the cells (the root zone is the aquifer's unsaturated zone).";
+    active_ = false; dep_active_ = false; dep_captured_m3_ = dep_evap_m3_ = 0.0;
+    if (cfg.vegetation.empty() && cfg.depression.empty()) return {};
     n_ = mesh.n_cells();
     const auto n = static_cast<std::size_t>(n_);
+    area_.assign(n, 0.0);
+    for (int i = 0; i < n_; ++i) area_[static_cast<std::size_t>(i)] = mesh.tri_area[static_cast<std::size_t>(i)];
+    // [2D_DEPRESSION]: per-cell capacity, scope precedence * < TAG < CELL
+    dep_cap_m_.assign(n, 0.0); dep_m_.assign(n, 0.0);
+    {
+        const double rain_depth = uf.rate * 3600.0;        // authored mm (SI) or in (US) → m
+        for (int pass = 0; pass < 3; ++pass)
+            for (const auto& r : cfg.depression) {
+                if (r.scope != pass) continue;
+                for (int i = 0; i < n_; ++i) {
+                    if (pass == 1 && (i >= static_cast<int>(mesh.tri_tag.size()) || mesh.tri_tag[static_cast<std::size_t>(i)] != r.tag)) continue;
+                    if (pass == 2 && r.cell != i) continue;
+                    dep_cap_m_[static_cast<std::size_t>(i)] = r.depth * rain_depth;
+                }
+            }
+        dep_active_ = std::any_of(dep_cap_m_.begin(), dep_cap_m_.end(), [](double c) { return c > 0.0; });
+    }
+    if (cfg.vegetation.empty()) return {};
+    if (!gw.active()) return "[2D_VEGETATION] needs a [2D_AQUIFER] column under the cells (the root zone is the aquifer's unsaturated zone).";
     enabled_.assign(n, 0);
-    for (auto* v : {&area_, &laimean_, &kc_, &sl_m_, &nfc_, &fc_, &wp_, &ks0_, &ks1_, &ks2_,
+    for (auto* v : {&laimean_, &kc_, &sl_m_, &nfc_, &fc_, &wp_, &ks0_, &ks1_, &ks2_,
                     &canopy_m_, &smax_m_, &scf_, &ep_, &demand_, &stress_, &wet_})
         v->assign(n, 0.0);
     lai_idx_.assign(n, -1); kc_idx_.assign(n, -1);
@@ -60,7 +78,6 @@ std::string MeshVegetation::initialize(const MeshData& mesh, const SubsurfaceCon
             }
         }
     }
-    for (int i = 0; i < n_; ++i) area_[static_cast<std::size_t>(i)] = mesh.tri_area[static_cast<std::size_t>(i)];
     active_ = std::any_of(enabled_.begin(), enabled_.end(), [](int8_t e) { return e != 0; });
     intercepted_m3_ = canopy_evap_m3_ = 0.0;
 
@@ -140,6 +157,7 @@ void MeshVegetation::irrigate(SimulationContext& ctx, SubsurfaceSolver& gw) {
 }
 
 void MeshVegetation::refresh(const SimulationContext& ctx, const SubsurfaceSolver& gw, SurfaceStateData& state, bool evap_on) {
+    e_pot_ = evap_on ? std::max(0.0, ctx.climate_state.evap_rate) * 0.3048 : 0.0;   // internal ft/s → m/s
     if (!active_) return;
     const int month0 = datetime::monthOfYear(ctx.current_date) - 1;
     const int doy = datetime::dayOfYear(ctx.current_date);
@@ -165,19 +183,39 @@ void MeshVegetation::refresh(const SimulationContext& ctx, const SubsurfaceSolve
 }
 
 void MeshVegetation::beforeAdvance(SurfaceStateData& state, const std::vector<double>& rain_gross, double dt) {
-    if (!active_ || rain_gross.size() != static_cast<std::size_t>(n_)) return;
+    if (!anyActive() || rain_gross.size() != static_cast<std::size_t>(n_) || !(dt > 0.0)) return;
     for (int i = 0; i < n_; ++i) {
         const auto u = static_cast<std::size_t>(i);
-        if (!enabled_[u]) continue;
-        const double gross = std::max(0.0, rain_gross[u]);
-        const double inter = veglaw::bradenInterception(gross, dt, smax_m_[u], scf_[u], canopy_m_[u]);
-        canopy_m_[u] += inter;
-        intercepted_m3_ += inter * area_[u];
-        state.rainfall[u] = gross - inter / dt;
+        const bool veg = active_ && enabled_[u];
+        const bool dep = dep_active_ && dep_cap_m_[u] > 0.0;
+        if (!veg && !dep) continue;
+        double rate = std::max(0.0, rain_gross[u]);                  // m/s, recomputed from the gross rate every step
+        if (veg) {
+            const double inter = veglaw::bradenInterception(rate, dt, smax_m_[u], scf_[u], canopy_m_[u]);
+            canopy_m_[u] += inter;
+            intercepted_m3_ += inter * area_[u];
+            rate -= inter / dt;
+        }
+        if (dep) {                                                   // the depression store fills first
+            const double take = std::min(rate * dt, std::max(0.0, dep_cap_m_[u] - dep_m_[u]));
+            dep_m_[u] += take;
+            dep_captured_m3_ += take * area_[u];
+            rate -= take / dt;
+        }
+        state.rainfall[u] = std::max(0.0, rate);
     }
 }
 
 void MeshVegetation::afterAdvance(double dt) {
+    if (dep_active_) {                                               // depression stores evaporate at the climate rate
+        for (int i = 0; i < n_; ++i) {
+            const auto u = static_cast<std::size_t>(i);
+            if (dep_m_[u] <= 0.0) continue;
+            const double e = std::min(dep_m_[u], e_pot_ * dt);
+            dep_m_[u] -= e;
+            dep_evap_m3_ += e * area_[u];
+        }
+    }
     if (!active_) return;
     for (int i = 0; i < n_; ++i) {
         const auto u = static_cast<std::size_t>(i);
@@ -187,6 +225,13 @@ void MeshVegetation::afterAdvance(double dt) {
         canopy_m_[u] -= ei;
         canopy_evap_m3_ += ei * area_[u];
     }
+}
+
+double MeshVegetation::depressionStorageVolume() const noexcept {
+    double v = 0.0;
+    for (int i = 0; i < n_ && i < static_cast<int>(dep_m_.size()); ++i)
+        v += dep_m_[static_cast<std::size_t>(i)] * area_[static_cast<std::size_t>(i)];
+    return v;
 }
 
 double MeshVegetation::canopyStorageVolume() const noexcept {
