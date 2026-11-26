@@ -38,6 +38,8 @@ public:
                            const SimulationContext& ctx, const SubsurfaceSolver& gw,
                            std::vector<std::string>& warnings);
     bool active() const noexcept { return active_; }
+    /// Vegetation, irrigation or a depression store: the router's hooks are needed.
+    bool anyActive() const noexcept { return active_ || dep_active_; }
 
     /// Forcing-cadence refresh: Ep, Smax, SCF, root-zone stress, demand →
     /// `state.evap_rate` on vegetated cells that are not forced through the API.
@@ -60,6 +62,9 @@ public:
     double canopyStorageVolume() const noexcept;                            ///< now, m³
     double irrigationVolume() const noexcept { return irrigated_m3_; }      ///< cumulative, m³
     long irrigationEvents() const noexcept { return irrigation_events_; }  ///< doses delivered
+    double depressionCaptureVolume() const noexcept { return dep_captured_m3_; }  ///< cumulative, m³
+    double depressionEvapVolume() const noexcept { return dep_evap_m3_; }         ///< cumulative, m³
+    double depressionStorageVolume() const noexcept;                               ///< now, m³
 
 private:
     bool active_ = false;
@@ -78,6 +83,11 @@ private:
     std::vector<long> irr_last_day_;
     double irrigated_m3_ = 0.0;
     long irrigation_events_ = 0;
+    // depression storage ([2D_DEPRESSION]), per cell
+    bool dep_active_ = false;
+    std::vector<double> dep_cap_m_, dep_m_;
+    double e_pot_ = 0.0;                         ///< climate rate (m/s) at the last refresh
+    double dep_captured_m3_ = 0.0, dep_evap_m3_ = 0.0;
 };
 
 }  // namespace openswmm::twoD

@@ -2785,7 +2785,7 @@ void SurfaceRouter2D::coAdvanceStep(SimulationContext& ctx, double dt, double t,
     // (Ep, canopy, root-zone stress) and the gross rain is captured; every
     // step the canopy intercepts from that gross rain before the marcher sees
     // it and the demand stands in for the cell's evaporation rate.
-    if (vegetation_.active()) {
+    if (vegetation_.anyActive()) {
         if (forcing_refreshed || rain_gross_.size() != state_.rainfall.size()) {
             rain_gross_ = state_.rainfall;
             vegetation_.refresh(ctx, subsurface_, state_, options_.evaporation != 0);
@@ -4750,8 +4750,11 @@ void SurfaceRouter2D::accumulateMassBalance(SimulationContext& ctx, double dt) {
     else
         mb.rainfall_in += rain_vol * dt;
     // Fork: the canopy's own books (outside the surface balance).
-    if (vegetation_.active()) {
+    if (vegetation_.anyActive()) {
         vegetation_.afterAdvance(dt);
+        mb.depression_captured = vegetation_.depressionCaptureVolume();
+        mb.depression_evap_out = vegetation_.depressionEvapVolume();
+        mb.depression_storage = vegetation_.depressionStorageVolume();
         mb.canopy_intercepted = vegetation_.interceptedVolume();
         mb.canopy_evap_out = vegetation_.canopyEvapVolume();
         mb.canopy_storage = vegetation_.canopyStorageVolume();

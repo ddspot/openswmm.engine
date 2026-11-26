@@ -146,6 +146,9 @@ std::string parseVegetationLine(const std::vector<std::string>& tokens,
 /// Pattern SourceNode [TriggerHour]`. Empty return = OK.
 std::string parseIrrigationLine(const std::vector<std::string>& tokens,
                                 std::vector<GwIrrigationRow>& rows);
+/// Fork: one `[2D_DEPRESSION]` row, `scope Depth`. Empty return = OK.
+std::string parseDepressionLine(const std::vector<std::string>& tokens,
+                                std::vector<GwDepressionRow>& rows);
 /**
  * @brief One `[2D_AQUIFER_NODE]` line. `node` is left as a NAME in @p names until
  * `resolveSubsurface` maps it to an index. Empty return = OK.

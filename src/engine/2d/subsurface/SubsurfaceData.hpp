@@ -457,11 +457,24 @@ struct GwIrrigationRow {
     int hour = 0;               ///< local hour of the daily check (0-23)
 };
 
+/// One authored `[2D_DEPRESSION]` row (fork): `scope Depth` — a per-cell
+/// depression store (project rain-depth units, mm / in). Rain on the cell
+/// fills it before the surface sees it; it empties only by evaporation at the
+/// climate rate. SWMM's `S-Imperv` on the mesh: without it a sealed cell drains
+/// to nothing before evaporation can act (2026-10-25 Halle real block).
+struct GwDepressionRow {
+    int         scope = 0;      ///< 0 GLOBAL, 1 TAG, 2 CELL
+    std::string tag;
+    int         cell = -1;      ///< 0-based
+    double      depth = 0.0;    ///< authored rain-depth units
+};
+
 struct SubsurfaceConfig {
     GwOptions options;
     std::vector<GwAquiferRow> rows;
     std::vector<GwVegetationRow> vegetation; ///< [2D_VEGETATION] (fork; needs rows)
     std::vector<GwIrrigationRow> irrigation; ///< [2D_IRRIGATION] (fork; needs vegetation)
+    std::vector<GwDepressionRow> depression; ///< [2D_DEPRESSION] (fork)
     std::vector<GwNodeBed> node_beds;
     std::vector<GwBoundaryRow> boundaries;
     std::vector<GwLinkRow> link_rows;               ///< G-X4: [2D_AQUIFER_LINKS]

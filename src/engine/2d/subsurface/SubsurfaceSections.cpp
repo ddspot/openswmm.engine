@@ -338,6 +338,32 @@ std::string parseAquiferOptionsLine(const std::vector<std::string>& tokens, GwOp
 }
 
 // ---------------------------------------------------------------------------
+// [2D_DEPRESSION]  (fork: per-cell depression storage)
+// ---------------------------------------------------------------------------
+
+std::string parseDepressionLine(const std::vector<std::string>& tokens,
+                                std::vector<GwDepressionRow>& rows) {
+    GwDepressionRow r;
+    std::size_t at = 0;
+    if (tokens[0] == "*") { r.scope = 0; at = 1; }
+    else if (iequals(tokens[0], "TAG")) {
+        if (tokens.size() < 2) return "TAG needs a name";
+        r.scope = 1; r.tag = tokens[1]; at = 2;
+    } else if (iequals(tokens[0], "CELL")) {
+        int n = 0;
+        if (tokens.size() < 2 || !inum(tokens[1], n) || n < 1) return "CELL needs a 1-based index";
+        r.scope = 2; r.cell = n - 1; at = 2;
+    } else {
+        return "row must start with CELL, TAG or '*': " + tokens[0];
+    }
+    if (at >= tokens.size()) return "missing Depth";
+    if (!num(tokens[at], r.depth) || !(r.depth >= 0.0)) return "invalid Depth (>= 0): " + tokens[at];
+    if (at + 1 < tokens.size()) return "unexpected token: " + tokens[at + 1];
+    rows.push_back(r);
+    return {};
+}
+
+// ---------------------------------------------------------------------------
 // [2D_IRRIGATION]  (fork: UrbanEVA irrigation on the vegetated mesh cell)
 // ---------------------------------------------------------------------------
 
@@ -783,6 +809,20 @@ void registerSubsurfaceSections(SubsurfaceConfig& cfg, std::vector<std::string>&
                 if (!error.empty()) {
                     ctx.error_code = 5;
                     ctx.error_message = "[2D_IRRIGATION] " + error;
+                    return;
+                }
+            }
+        });
+    registry.register_custom( // fork: depression storage on mesh cells
+        "2D_DEPRESSION", [&cfg](SimulationContext& ctx, const std::vector<std::string>& lines) {
+            for (const auto& raw : lines) {
+                const auto t = input::Tokenizer::tokenize(raw);
+                if (t.empty())
+                    continue;
+                const auto error = parseDepressionLine(t, cfg.depression);
+                if (!error.empty()) {
+                    ctx.error_code = 5;
+                    ctx.error_message = "[2D_DEPRESSION] " + error;
                     return;
                 }
             }
@@ -1818,6 +1858,12 @@ SurfaceOwnershipPreview resolveSurfaceOwnership(const SimulationContext& ctx, co
         hashValue(r.source);
         hashValue(r.hour);
     }
+    for (const auto& r : cfg.depression) { // fork: [2D_DEPRESSION]
+        hashValue(r.scope);
+        hashValue(r.tag);
+        hashValue(r.cell);
+        hashValue(r.depth);
+    }
     std::vector<Ring> cells(mesh.n_cells());
     for (int c = 0; c < mesh.n_cells(); ++c) {
         if (cancelled(c))
@@ -2264,6 +2310,20 @@ void writeSubsurfaceSections(const SubsurfaceConfig& cfg,
             if (r.ks[0] != 1.0 || r.ks[1] != 1.0 || r.ks[2] != 1.0)
                 line += "KS " + fmt(r.ks[0]) + " " + fmt(r.ks[1]) + " " + fmt(r.ks[2]) + " ";
             while (!line.empty() && line.back() == ' ') line.pop_back();
+            out += line; out += '\n';
+        }
+    }
+
+    if (!cfg.depression.empty()) {
+        out += "\n[2D_DEPRESSION]\n";
+        out += ";;Scope           Depth\n";
+        for (const auto& r : cfg.depression) {
+            std::string line;
+            if      (r.scope == 0) line = "*";
+            else if (r.scope == 1) line = "TAG  " + r.tag;
+            else                   line = "CELL " + std::to_string(r.cell + 1);
+            line.append(std::max<int>(1, 18 - int(line.size())), ' ');
+            line += fmt(r.depth);
             out += line; out += '\n';
         }
     }

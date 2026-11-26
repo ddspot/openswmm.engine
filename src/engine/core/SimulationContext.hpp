@@ -1774,6 +1774,12 @@ struct SimulationContext {
         /// (m³, cumulative; it enters the aquifer column, not the surface) and
         /// the number of doses.
         double irrigation_in         = 0.0;
+        /// Fork ([2D_DEPRESSION]): rain the cells' depression stores captured
+        /// before the surface saw it, what they evaporated, the store now (m³);
+        /// outside the surface balance like the canopy.
+        double depression_captured   = 0.0;
+        double depression_evap_out   = 0.0;
+        double depression_storage    = 0.0;
         long   irrigation_events     = 0;
         bool   active                = false;///< True if the 2D module ran
 
