@@ -672,6 +672,56 @@ by what the table holds (§9.4.2) and counted as the negative share of recharge.
 
 <!-- source: src/engine/2d/subsurface/SubsurfaceSolver.cpp:689-712 (demand, stress, psi_w), :740, :870-881 (column ET), :897-899, :910-942; src/engine/2d/subsurface/SigmaColumn.cpp:184-193 (column-side stress at Se = 0.01); src/engine/2d/subsurface/SubsurfaceData.hpp:124-125; src/engine/2d/data/SolverOptions2D.hpp:326-333 (alias); src/engine/core/SWMMEngine.cpp:310-320 (alias fold); src/engine/2d/SurfaceRouter2D.cpp:1380-1401 (the surface evap_rate); plans/TWO_ZONE_GROUNDWATER_FV_INTEGRATION_PLAN.md:179-200 (§2.8); plans/TWO_ZONE_GROUNDWATER_EXPLICIT_LTS_PLAN_2026-08-15.md:646-652 (§7) -->
 
+### 9.8.1 UrbanEVA rows (fork `urbaneva/port-swmm6rel-2026-12`)
+
+These rows are carried on a fork branch, not upstream. They put UrbanEVA's
+vegetation law (Hörnschemeyer et al. 2021) and its irrigation rule on mesh
+cells, and give sealed cells the depression storage and ET behaviour of
+SWMM's impervious subareas. All need a `[2D_AQUIFER]` under the cells. A
+model with any of them refuses a checkpoint: the canopy and depression stores
+and pending irrigation are in no archive yet. They are tested on the shared
+groundwater clock only.
+
+**Vegetated mesh cells (`[2D_VEGETATION]`).** A row `scope LAImean Kc SL nFC
+LAIpattern Kcpattern [FC x] [WP x] [KS w sp su]` (scope `*` / `TAG` / `CELL` as the aquifer
+rows; `SL` in project rain-depth units) puts the vegetation law on the cell's top
+boundary. A Braden canopy intercepts from the cell's rain before the surface sees it
+(`I = Smax·(1 − 1/(1 + SCF·P/Smax))` per hour, store `Smax·SCF`, `Smax = SL·LAI`,
+`SCF = 1 − 0.7^LAI`) and evaporates at `Ep·(S/Smax)^(2/3)·SCF`. The cell's evaporation
+demand becomes `Ep·[SCF·(1 − f) + (1 − SCF)·g]`, with `Ep = E_pot·Ks(season)·Kc·Kc_pattern`,
+`f` the wet-canopy fraction and `g = sqrt(min(w/nFC, 1))`, where `w = (θ − WP)/(FC − WP)` on
+the top σ-layer's water content. `FC` defaults to the column's drainage field capacity (the θ
+where `Ks·K_r = 0.1 mm/day`), `WP` to θ_r. The marcher pays ponded evaporation from that demand
+and the column takes the rest (§9.8). The canopy's interception, evaporation and store are
+printed beside the 2D surface continuity block, outside its balance.
+
+**Irrigation (`[2D_IRRIGATION]`).** A row `scope DepletionFact IrrigationCoeff Pattern
+SourceNode [TriggerHour]` puts UrbanEVA's irrigation rule on vegetated cells (their FC / WP set
+the trigger; a `*` or `TAG` row skips unvegetated cells with a warning, a `CELL` row on one is
+an error). Once a day at the trigger hour, if the top layer's water content is below
+`WP + d·(FC − WP)` and the MONTHLY pattern is > 0, the dose
+`(c·FC − θ_thr) · layer thickness · area · pattern` leaves the `[STORAGE]` source node (the 1D
+ledger books it as "Irrigation to 2D Cells", an outflow in the routing continuity and its
+error) and reaches the top of the cell's column at its next firing, on the infiltration path;
+what the top layer will not take is rejected to the surface. The aquifer ledger prints it as
+"Irrigation Inflow" (`SWMM_GW2D_LED_IRRIGATION` = 64, fork ids start at 64; HDF5
+`irrigation_in`). The source may be a storage node exchanging with the aquifer
+(`[2D_AQUIFER_NODE]`), which closes groundwater-sourced irrigation through the node exchange.
+
+**Depression storage (`[2D_DEPRESSION]`).** A row `scope Depth` (project rain-depth units)
+gives the cells in scope a depression store, SWMM's `S-Imperv` on the mesh. Each step the rain
+reaching the cell (after the canopy, if the cell is vegetated) fills the store first; only the
+overflow enters the surface budget. The store empties by evaporation at the climate rate and by
+nothing else. It is reported beside the 2D surface continuity block (Depression Capture / Evap /
+Stored), outside its balance. Intended for sealed cells, whose surface otherwise drains away
+before evaporation acts; on infiltrating cells it would withhold water from the soil.
+
+**Sealed surfaces (`BOUNDARY_ET NO` on a `[2D_AQUIFER]` row).** A roof or pavement cell is
+`[2D_INFILTRATION] <cell> NONE` for its water, but under `GW_ET BOUNDARY_ET / BOTH` the column
+beneath it would still meet the cell's evaporative demand as if the surface were open soil.
+`BOUNDARY_ET NO` drops the column's share of the demand for those cells: water on the sealed
+surface still evaporates through the surface sink, the soil beneath does not.
+
 ## 9.9 Time stepping and local time stepping
 
 Under the default `GW_CLOCK SHARED` the subsurface has no loop of its own.
