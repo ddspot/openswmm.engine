@@ -355,6 +355,9 @@ std::string SubsurfaceSolver::initialize(const MeshData& mesh, const InertialEdg
         options_.link_seepage = options_.per_subcatch ? GwLinkMode::AUTO : GwLinkMode::TWO_WAY;
     options_.wilting_suction =
         cfg.options.wilting_suction_set ? cfg.options.wilting_suction * uf.length : 150.0;
+    // Fork: ROOT_DEPTH in SI metres (0 = the top layer alone).
+    options_.root_depth =
+        cfg.options.root_depth_set ? std::max(0.0, cfg.options.root_depth * uf.length) : 0.0;
     node_beds_ = cfg.node_beds;
     mesh_ = &mesh;
     edges_ = &edges;
@@ -3379,6 +3382,12 @@ void SubsurfaceSolver::fireCell(int i, double dt, SurfaceStateData& surf, double
                 cs.transfers = &column_transfers;
             cs.wilting_suction = options_.wilting_suction;
             cs.capillary = options_.capillary_diff;
+            cs.root_depth = options_.root_depth; // fork: UrbanEVA root uptake
+            if (cs.root_depth > 0.0 && (tr_.n_layers > 0 || heat_.active()))
+                // The layered transport and porous heat receipts take ET from the top
+                // layer; root uptake from deeper layers would break their budgets.
+                throw std::runtime_error("ROOT_DEPTH is not yet supported with layered "
+                                         "groundwater transport or porous heat.");
             // Most firings need only one trial, or one trial plus its receipt capture.
             // Avoid preparing unused invariants on those paths.
             if (++trial_count <= 2) {

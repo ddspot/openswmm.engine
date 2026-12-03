@@ -121,6 +121,9 @@ struct ColumnStep {
     /// upward (0 for an empty table), under every GW_ET mode.
     double q0_min = -1.0e300;
     bool capillary = false; ///< CAPILLARY_DIFF: the implicit capillary (Darcy) column
+    /// Fork (UrbanEVA, ROOT_DEPTH): depth below the ground (m) the ET demand is drawn
+    /// over, from every layer within it; 0 = the top layer alone.
+    double root_depth = 0.0;
 
     const std::vector<double>* layer_inflow =
         nullptr;                          ///< accepted internal contact water depths (m)

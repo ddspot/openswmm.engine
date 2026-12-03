@@ -178,6 +178,12 @@ struct GwOptions {
     std::string gw_et = "AUTO";
     double wilting_suction = 150.0; ///< automatic SI default; authored values are project lengths
     bool wilting_suction_set = false;
+    /// Fork (UrbanEVA): `ROOT_DEPTH <len>` — on a SIGMA column the ET demand is
+    /// drawn from every layer within this depth of the ground, shared by plant-
+    /// available water × each layer's Feddes stress (one root-zone store, as
+    /// UrbanEVA's soil layer). 0 / AUTO: the top layer alone. Project length.
+    double root_depth = 0.0;
+    bool root_depth_set = false;
     /// G-X2: `NODE_ENROLMENT AUTO | ROWS`. AUTO (default, program plan
     /// §B.4b): every node whose [COORDINATES] fall in a mesh cell gets a bed
     /// (direct Darcy, the cell's area) unless a `[2D_AQUIFER_NODE]` row

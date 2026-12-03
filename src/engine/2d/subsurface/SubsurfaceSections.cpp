@@ -321,6 +321,19 @@ std::string parseAquiferOptionsLine(const std::vector<std::string>& tokens, GwOp
         }
         return "GW_ET must be NONE, CAPILLARY_RISE, BOUNDARY_ET or BOTH: " + v;
     }
+    if (iequals(k, "ROOT_DEPTH")) { // fork: UrbanEVA multi-layer root uptake
+        if (iequals(v, "AUTO") || iequals(v, "NONE")) {
+            opts.root_depth = 0.0;
+            opts.root_depth_set = false;
+            return {};
+        }
+        double depth = 0.0;
+        if (!num(v, depth) || !std::isfinite(depth) || !(depth >= 0.0))
+            return "ROOT_DEPTH must be AUTO or a non-negative finite project length";
+        opts.root_depth = depth;
+        opts.root_depth_set = depth > 0.0;
+        return {};
+    }
     if (iequals(k, "WILTING_SUCTION")) {
         if (iequals(v, "AUTO")) {
             opts.wilting_suction = 150.0;
@@ -1824,6 +1837,7 @@ SurfaceOwnershipPreview resolveSurfaceOwnership(const SimulationContext& ctx, co
     writeSubsurfaceSections(cfg, {}, {}, aq, true);
     hashValue(aq);
     hashValue(cfg.options.wilting_suction);
+    hashValue(cfg.options.root_depth); // fork: ROOT_DEPTH
     hashValue(cfg.options.c_gw);
     hashValue(cfg.options.c_col);
     for (const auto& r : cfg.rows) {
@@ -2221,6 +2235,8 @@ void writeSubsurfaceSections(const SubsurfaceConfig& cfg,
             kv("GW_ET", cfg.options.gw_et);
         if (cfg.options.wilting_suction_set)
             kv("WILTING_SUCTION", fmt(cfg.options.wilting_suction));
+        if (cfg.options.root_depth_set)
+            kv("ROOT_DEPTH", fmt(cfg.options.root_depth)); // fork
         if (cfg.options.node_auto != d.node_auto)
             kv("NODE_ENROLMENT", cfg.options.node_auto ? "AUTO" : "ROWS"); // G-X2
         if (cfg.options.link_seepage != d.link_seepage)                    // G-X3/G-X4

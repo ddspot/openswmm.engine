@@ -112,6 +112,72 @@ void settleLayerBounds(std::vector<double>& w, int m, double w_max, double w_min
     }
 }
 
+/**
+ * @brief Fork (UrbanEVA, ROOT_DEPTH): root uptake per layer at the start of a step.
+ *
+ * Every layer within @p depth of the ground gives water in proportion to what its rooted part
+ * holds above residual times its own Feddes stress, so the root zone is drawn down as one store,
+ * as UrbanEVA's single soil layer is. (A top-down draw dries the top layer to wilting while the
+ * layers below keep draining: +26 mm of spring seepage and −24 mm of August ET at the St. Arnold
+ * lysimeter.) A second pass hands what a capped layer could not give to the layers with water
+ * left. Each layer gives at most its rooted water above residual over the step.
+ *
+ * @param[in] th Start-of-step layer contents (m entries); @p dz their thickness (m).
+ * @param[out] sink Uptake per layer (m/s, m entries, ≥ 0).
+ * @param[out] stress Availability-weighted Feddes stress of the root zone.
+ * @return Total uptake (m/s), at most @p demand.
+ */
+double rootUptake(const soil::Params& p, const std::vector<double>& th, int m, double dz,
+                  double depth, double demand, double dt, double psi_w, std::vector<double>& sink,
+                  double& stress) noexcept {
+    static thread_local std::vector<double> wgt, avail, strs;
+    const auto n = static_cast<std::size_t>(m);
+    sink.assign(n, 0.0);
+    wgt.assign(n, 0.0);
+    avail.assign(n, 0.0);
+    strs.assign(n, 0.0);
+    stress = 0.0;
+    if (!(dz > 0.0) || !(dt > 0.0))
+        return 0.0;
+    const double span = std::max(p.theta_s - p.theta_r, 1.0e-9);
+    double wsum = 0.0, ssum = 0.0;
+    for (int j = 0; j < m; ++j) {
+        const double z_top = static_cast<double>(j) * dz;
+        if (z_top >= depth)
+            break;
+        const double frac = std::clamp((depth - z_top) / dz, 0.0, 1.0);
+        const double a = std::max(th[j] - p.theta_r, 0.0) * dz * frac; // m of rooted water
+        const double se = std::clamp((th[j] - p.theta_r) / span, 1.0e-8, 1.0);
+        strs[j] = soil::feddesStress(soil::suctionAtSaturation(p, se), psi_w);
+        avail[j] = a / dt;
+        wgt[j] = a * strs[j];
+        wsum += wgt[j];
+        ssum += a;
+    }
+    stress = ssum > kTiny ? wsum / ssum : 0.0;
+    double taken = 0.0;
+    if (!(wsum > kTiny))
+        return 0.0;
+    for (int pass = 0; pass < 2 && demand - taken > kTiny; ++pass) {
+        double wtot = 0.0;
+        for (int j = 0; j < m; ++j)
+            if (avail[j] - sink[j] > kTiny && wgt[j] > 0.0)
+                wtot += wgt[j];
+        if (!(wtot > kTiny))
+            break;
+        const double left = demand - taken;
+        for (int j = 0; j < m; ++j) {
+            const double room = avail[j] - sink[j];
+            if (room <= kTiny || wgt[j] <= 0.0)
+                continue;
+            const double s_j = std::min(left * wgt[j] / wtot * (pass == 0 ? strs[j] : 1.0), room);
+            sink[j] += s_j;
+            taken += s_j;
+        }
+    }
+    return taken;
+}
+
 /// Boundary rates of one S2 solve (m/s): the fixed top flux (accepted infiltration less ET)
 /// and the lower bound on the solved table flux.
 struct ImplicitForcing {
@@ -624,6 +690,14 @@ static void advanceImplicitColumn(const soil::Params& p, double* theta, int m, i
         st.et_stress = soil::feddesStress(psi_top, st.wilting_suction);
         st.et_taken = std::min(std::max(st.q_et, 0.0) * st.et_stress, avail);
     }
+    // Fork (ROOT_DEPTH): the demand is drawn from every rooted layer, fixed at the start of the
+    // step like the top ET above, and taken from the layers before the solve; the top face then
+    // carries infiltration alone.
+    static thread_local std::vector<double> uptake;
+    const bool rooted = st.root_depth > 0.0 && m > 1 && dz0 > 0.0 && dz1 > 0.0;
+    if (rooted)
+        rootUptake(p, th_old, m, dz0, st.root_depth, std::max(st.q_et, 0.0), st.dt,
+                   st.wilting_suction, uptake, st.et_stress);
     const auto n = static_cast<std::size_t>(m);
     static thread_local std::vector<double> grid, w_start, w_end, faces;
     grid.assign(n + 1, 0.0);
@@ -638,9 +712,20 @@ static void advanceImplicitColumn(const soil::Params& p, double* theta, int m, i
                      (st.layer_inflow ? (*st.layer_inflow)[static_cast<std::size_t>(j)] : 0.0);
     double overflow = 0.0, draw = 0.0;
     settleLayerBounds(w_start, m, p.theta_s * dz1, p.theta_r * dz1, st.transfers, overflow, draw);
+    if (rooted) {
+        // Each layer gives at most what it now holds above residual on the new geometry.
+        double taken = 0.0;
+        for (int j = 0; j < m; ++j) {
+            const double give =
+                std::min(uptake[j] * st.dt, std::max(w_start[j] - p.theta_r * dz1, 0.0));
+            w_start[j] -= give;
+            taken += give;
+        }
+        st.et_taken = taken / st.dt;
+    }
 
     ImplicitForcing forcing;
-    forcing.top = st.f_top - st.et_taken;
+    forcing.top = rooted ? st.f_top : st.f_top - st.et_taken;
     forcing.q0_min = st.q0_min;
     ImplicitTotals totals;
     int solves = 0, iterations = 0;
@@ -822,6 +907,21 @@ static void advancePreparedColumn(const soil::Params& p, double* theta, int m, i
         st.et_taken = std::min(std::max(st.q_et, 0.0) * stress, avail);
         f[0] = st.f_top - st.et_taken;
     }
+    // Fork (ROOT_DEPTH): the demand is drawn from every rooted layer instead, taken from the
+    // layers' water before the positivity share so the faces see what is left.
+    double root_taken = 0.0;
+    if (st.root_depth > 0.0 && m > 1 && dz0 > 0.0) {
+        static thread_local std::vector<double> uptake;
+        rootUptake(p, th_old, m, dz0, st.root_depth, std::max(st.q_et, 0.0), st.dt,
+                   st.wilting_suction, uptake, st.et_stress);
+        for (int j = 0; j < m; ++j) {
+            const double give = std::min(uptake[j] * st.dt,
+                                         std::max(w[j] - p.theta_r * dz0, 0.0));
+            w[j] -= give;
+            root_taken += give / st.dt;
+        }
+        f[0] = st.f_top;
+    }
 
     // ---- 4. Bottom boundary: physical Darcy across the table PLUS the
     //         handover swept by the moving boundary (σ = 1, ż = L̇).
@@ -856,7 +956,7 @@ static void advancePreparedColumn(const soil::Params& p, double* theta, int m, i
     }
 
     // Positivity sharing may reduce the net top export; report actual ET.
-    st.et_taken = std::max(0.0, st.f_top - f[0]);
+    st.et_taken = std::max(0.0, st.f_top - f[0]) + root_taken;
     if (st.transfers) {
         auto& r = *st.transfers;
         r.infiltration = st.f_top * st.dt;

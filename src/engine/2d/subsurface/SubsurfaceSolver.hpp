@@ -1100,10 +1100,10 @@ public:
      * Caller keeps the solver stable and uses the matching node/bed/transport identity.
      */
     const std::vector<GwNodeBed>& nodeBeds() const noexcept { return node_beds_; }
-    /// Root depth (m) the vegetated mesh cell reads its root-zone θ over.
-    /// 0 = the top σ-layer: ROOT_DEPTH arrives with port step 2 (root
-    /// uptake on the implicit column).
-    double rootDepth() const noexcept { return 0.0; }
+    /// `[2D_AQUIFER_OPTIONS] ROOT_DEPTH` in metres (fork; 0 = the top layer only):
+    /// the depth the column's ET is drawn over and the vegetated mesh cell reads
+    /// its root-zone θ over.
+    double rootDepth() const noexcept { return options_.root_depth; }
     /// Fork ([2D_IRRIGATION]): the thickness the root-zone θ of `rootZoneTheta`
     /// averages over — `min(root_depth, L)` on a SIGMA column, the top layer
     /// without ROOT_DEPTH, the whole unsaturated zone on the other closures (m).
