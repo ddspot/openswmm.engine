@@ -674,13 +674,22 @@ by what the table holds (§9.4.2) and counted as the negative share of recharge.
 
 ### 9.8.1 UrbanEVA rows (fork `urbaneva/port-swmm6rel-2026-12`)
 
-These rows are carried on a fork branch, not upstream. They put UrbanEVA's
+These rows and one option are carried on a fork branch, not upstream. They put UrbanEVA's
 vegetation law (Hörnschemeyer et al. 2021) and its irrigation rule on mesh
 cells, and give sealed cells the depression storage and ET behaviour of
 SWMM's impervious subareas. All need a `[2D_AQUIFER]` under the cells. A
 model with any of them refuses a checkpoint: the canopy and depression stores
 and pending irrigation are in no archive yet. They are tested on the shared
 groundwater clock only.
+
+**Root uptake (`[2D_AQUIFER_OPTIONS] ROOT_DEPTH <len>`).** On a SIGMA column the evaporative
+demand the column meets is drawn from every layer within `len` of the ground, not from the top
+layer alone. Each layer gives in proportion to its rooted water above θ_r times its own Feddes
+stress, so the root zone dries as one store (UrbanEVA's single soil layer); a second pass hands
+what a layer at residual could not give to the layers with water left. The uptake is fixed from
+the start-of-step contents, like the top ET it replaces, and is taken from the layers before the
+implicit solve (or before the kinematic column's positivity share). It is refused with layered
+groundwater transport or porous heat, whose receipts take ET from the top layer.
 
 **Vegetated mesh cells (`[2D_VEGETATION]`).** A row `scope LAImean Kc SL nFC
 LAIpattern Kcpattern [FC x] [WP x] [KS w sp su]` (scope `*` / `TAG` / `CELL` as the aquifer
@@ -690,7 +699,7 @@ boundary. A Braden canopy intercepts from the cell's rain before the surface see
 `SCF = 1 − 0.7^LAI`) and evaporates at `Ep·(S/Smax)^(2/3)·SCF`. The cell's evaporation
 demand becomes `Ep·[SCF·(1 − f) + (1 − SCF)·g]`, with `Ep = E_pot·Ks(season)·Kc·Kc_pattern`,
 `f` the wet-canopy fraction and `g = sqrt(min(w/nFC, 1))`, where `w = (θ − WP)/(FC − WP)` on
-the top σ-layer's water content. `FC` defaults to the column's drainage field capacity (the θ
+the root zone's mean water content (`ROOT_DEPTH`, else the top σ-layer). `FC` defaults to the column's drainage field capacity (the θ
 where `Ks·K_r = 0.1 mm/day`), `WP` to θ_r. The marcher pays ponded evaporation from that demand
 and the column takes the rest (§9.8). The canopy's interception, evaporation and store are
 printed beside the 2D surface continuity block, outside its balance.
@@ -698,9 +707,9 @@ printed beside the 2D surface continuity block, outside its balance.
 **Irrigation (`[2D_IRRIGATION]`).** A row `scope DepletionFact IrrigationCoeff Pattern
 SourceNode [TriggerHour]` puts UrbanEVA's irrigation rule on vegetated cells (their FC / WP set
 the trigger; a `*` or `TAG` row skips unvegetated cells with a warning, a `CELL` row on one is
-an error). Once a day at the trigger hour, if the top layer's water content is below
+an error). Once a day at the trigger hour, if the root zone's water content is below
 `WP + d·(FC − WP)` and the MONTHLY pattern is > 0, the dose
-`(c·FC − θ_thr) · layer thickness · area · pattern` leaves the `[STORAGE]` source node (the 1D
+`(c·FC − θ_thr) · root-zone thickness · area · pattern` leaves the `[STORAGE]` source node (the 1D
 ledger books it as "Irrigation to 2D Cells", an outflow in the routing continuity and its
 error) and reaches the top of the cell's column at its next firing, on the infiltration path;
 what the top layer will not take is rejected to the surface. The aquifer ledger prints it as
