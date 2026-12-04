@@ -654,6 +654,23 @@ void initialize(SimulationContext& ctx) {
         }
         if (stack.front().flow.enabled) {
             state.richards = true;
+            // UrbanEVA fork rows on the Mesh-aquifer Richards route: the column is built once per
+            // window and its forcing is checked against the lateral inflow, so the canopy store
+            // and the irrigation dose are not carried there yet.
+            if (st.lid[r].bottom == LidNodeBottom::MeshAquifer) {
+                const auto uc = static_cast<std::size_t>(st.lid[r].control);
+                const auto& cname = ctx.lid_controls.names[uc];
+                if (uc < ctx.lid_controls.node_irrigation.size() &&
+                    ctx.lid_controls.node_irrigation[uc].enabled)
+                    ctx.errors.push_back("LID control " + cname +
+                                         ": IRRIGATION is not supported on a Richards node with a "
+                                         "MESH_AQUIFER bottom");
+                if (uc < ctx.lid_controls.node_vegetation.size() &&
+                    ctx.lid_controls.node_vegetation[uc].enabled)
+                    ctx.warnings.push_back("LID node " + ctx.node_names.name_of(n) +
+                                           ": VEGETAT on a MESH_AQUIFER Richards node runs without "
+                                           "canopy interception (Ei = 0)");
+            }
             state.richards_water.assign(state.cells.size(), 0);
             state.richards_pressure.assign(state.cells.size(), 0);
             const double initial_head = ctx.nodes.depth[n];
@@ -695,6 +712,114 @@ void initialize(SimulationContext& ctx) {
         initializeInfiltration(ctx, n);
     }
 }
+namespace detail {
+VegetationPlan vegetationPlan(const SimulationContext& ctx, int r, double dt, double evaporation,
+                              bool canopy) {
+    VegetationPlan plan;
+    const auto& st = ctx.node_subtypes.storages;
+    const LidNodeVegetation* veg = vegetation(ctx, st.lid[r].control);
+    const auto& state = st.lid_state[r];
+    if (veg == nullptr || state.cells.empty() || dt <= 0.0)
+        return plan;
+    plan.active = true;
+    const auto& first = state.cells.front();
+    const int month0 = datetime::monthOfYear(ctx.current_date) - 1;
+    const int doy = datetime::dayOfYear(ctx.current_date);
+    const double lai = veg->laimean * monthlyPatternFactor(ctx, veg->lai_pattern_idx, month0);
+    const double kc = veg->cropfactor * monthlyPatternFactor(ctx, veg->kc_pattern_idx, month0);
+    const double ep_rate = evaporation * st.evap_frac[r] * seasonalKs(veg->ks, doy) * kc;
+    const double smax_vol = veg->sl / rainDepth(ctx) * lai * first.area;
+    const double scf = lai > 0.0 ? 1.0 - std::pow(0.7, lai) : 0.0;
+    // Relative plant-available water of the MEDIA cells (theta is refreshed from the Richards
+    // water after every accepted step).
+    double wvol = 0.0, vol = 0.0, fc = 0.0, wp = 0.0;
+    bool have = false;
+    for (const auto& c : state.cells)
+        if (c.kind == LidNodeLayerKind::Media && c.geometric_volume > 0.0) {
+            if (!have) {
+                fc = c.field_capacity;
+                wp = c.wilting_point;
+                have = true;
+            }
+            wvol += c.theta * c.geometric_volume;
+            vol += c.geometric_volume;
+        }
+    double soil_g = 1.0;
+    if (have && vol > 0.0 && fc > wp && veg->nfc > 0.0)
+        soil_g = std::sqrt(std::clamp(((wvol / vol - wp) / (fc - wp)) / veg->nfc, 0.0, 1.0));
+    double canopy_wet = 0.0;
+    if (canopy) {
+        const double top_inflow = std::max(0.0, ctx.nodes.lat_flow[st.node_idx[r]]);
+        if (smax_vol > 0.0 && scf > 0.0 && top_inflow > 0.0 && first.area > 0.0) {
+            const double smax_depth = smax_vol / first.area;
+            const double p_per_h = top_inflow / first.area * 3600.0;
+            const double i_per_h = smax_depth * (1.0 - 1.0 / (1.0 + scf * p_per_h / smax_depth));
+            const double headroom = std::max(0.0, smax_vol * scf - state.canopy_volume);
+            plan.intercepted =
+                std::min({top_inflow * dt, i_per_h / 3600.0 * dt * first.area, headroom});
+        }
+        const double store = state.canopy_volume + plan.intercepted;
+        if (smax_vol > 0.0 && store > 0.0) {
+            canopy_wet = std::pow(std::min(1.0, store / smax_vol), 2.0 / 3.0);
+            plan.canopy_evap = std::min(store, ep_rate * dt * first.area * canopy_wet * scf);
+        } else if (smax_vol <= 0.0)
+            plan.leaf_drop = state.canopy_volume;
+    }
+    const double ep_vol = std::max(0.0, ep_rate * first.area * dt);
+    plan.soil_demand = (1.0 - scf) * ep_vol * soil_g +
+                       std::max(0.0, scf * ep_vol - plan.canopy_evap) * (1.0 - canopy_wet);
+    return plan;
+}
+void irrigateRichards(SimulationContext& ctx, int r) {
+    auto& st = ctx.node_subtypes.storages;
+    const LidNodeIrrigation* irr = irrigation(ctx, st.lid[r].control);
+    auto& state = st.lid_state[r];
+    if (irr == nullptr || state.cells.empty())
+        return;
+    const long day = static_cast<long>(std::floor(ctx.current_date));
+    int hh = 0, mi = 0, ss = 0;
+    datetime::decodeTime(ctx.current_date - std::floor(ctx.current_date), hh, mi, ss);
+    if (day == state.irrigation_last_day || hh < irr->trigger_hour)
+        return;
+    state.irrigation_last_day = day;
+    const int month0 = datetime::monthOfYear(ctx.current_date) - 1;
+    const double pat = monthlyPatternFactor(ctx, irr->pattern_idx, month0);
+    double wvol = 0.0, vol = 0.0, fc = 0.0, wp = 0.0, thick = 0.0;
+    bool have = false;
+    for (const auto& c : state.cells)
+        if (c.kind == LidNodeLayerKind::Media && c.geometric_volume > 0.0) {
+            if (!have) {
+                fc = c.field_capacity;
+                wp = c.wilting_point;
+                have = true;
+            }
+            wvol += c.theta * c.geometric_volume;
+            vol += c.geometric_volume;
+            thick += c.top - c.bottom;
+        }
+    if (!have || vol <= 0.0 || pat <= 0.0 || irr->source_idx < 0)
+        return;
+    const double thr = wp + irr->depletion_fact * (fc - wp);
+    if (wvol / vol >= thr)
+        return;
+    const double dose =
+        std::max(0.0, irr->irrigation_coeff * fc - thr) * thick * state.cells.front().area * pat;
+    const auto src = static_cast<std::size_t>(irr->source_idx);
+    const double take = std::min(dose, std::max(0.0, ctx.nodes.volume[src]));
+    if (take <= 0.0)
+        return;
+    const int us = ucf::getUnitSystem(static_cast<int>(ctx.options.flow_units));
+    ctx.nodes.volume[src] -= take;
+    ctx.nodes.depth[src] = node::getDepth(ctx.nodes, static_cast<int>(src), ctx.nodes.volume[src],
+                                          &ctx.tables, us, &ctx.node_subtypes);
+    ctx.nodes.head[src] = ctx.nodes.invert_elev[src] + ctx.nodes.depth[src];
+    // The dose lands on the surface water and infiltrates through the Richards column.
+    ctx.nodes.volume[st.node_idx[r]] += take;
+    state.irrigation_total += take;
+    ++state.irrigation_events;
+}
+} // namespace detail
+
 /**
  * @brief Run common mixed Richards/ordinary node-LID preparation.
  *

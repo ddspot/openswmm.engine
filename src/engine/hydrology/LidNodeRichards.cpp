@@ -184,7 +184,7 @@ namespace {
  *     nonfinite.
  */
 void refresh(LidNodeState& s, const std::vector<LidNodeLayer>& stack, const std::string& name) {
-    s.held_volume = 0;
+    s.held_volume = s.canopy_volume; // zero without a VEGETAT row
     for (std::size_t i = 0; i < s.cells.size(); ++i) {
         auto& cell = s.cells[i];
         if (!i) {
@@ -216,14 +216,17 @@ void checkMeshInterval(const LidNodeState& s, double start, double end) {
             "Mesh Richards routing requires the matching accepted owner interval.");
 }
 richards::Column column(const SimulationContext& ctx, int r, double dt, double evaporation,
-                        bool continuous) {
+                        bool continuous, const VegetationPlan* plan) {
     const auto& st = ctx.node_subtypes.storages;
     const auto& s = st.lid_state[r];
     const int node = st.node_idx[r];
     const auto stack = layers(ctx, st.lid[r].control);
     richards::Column col;
     col.options = stack.front().flow;
-    const double capture = std::max(0., ctx.nodes.lat_flow[node]) * dt;
+    // UrbanEVA vegetation law (fork rows): without a plan, a VEGETAT row gets a canopy-free one.
+    const VegetationPlan own = plan ? VegetationPlan{} : vegetationPlan(ctx, r, dt, evaporation, false);
+    const VegetationPlan& veg = plan ? *plan : own;
+    const double capture = std::max(0., ctx.nodes.lat_flow[node]) * dt - veg.intercepted + veg.leaf_drop;
     for (std::size_t i = 0; i < s.cells.size(); ++i) {
         const auto& c = s.cells[i];
         richards::Cell cell;
@@ -245,15 +248,27 @@ richards::Column column(const SimulationContext& ctx, int r, double dt, double e
     if (continuous)
         col.inflow = std::max(0., ctx.nodes.lat_flow[node]) * cubic_metres;
     const double demand =
-        std::max(0., evaporation * st.evap_frac[r] * s.cells.front().area) * cubic_metres;
+        veg.active ? std::max(0., veg.soil_demand / dt) * cubic_metres
+                   : std::max(0., evaporation * st.evap_frac[r] * s.cells.front().area) * cubic_metres;
     if (col.water[0] > 0)
         col.cells[0].potential_et = demand;
     else {
+        // Under the vegetation law only the MEDIA cells feed Es/Et (as UrbanEVA's
+        // getEvapRatesIntercep draws from the soil layer, never from the storage layer).
+        auto feeds = [&](std::size_t i) {
+            return !veg.active || s.cells[i].kind == LidNodeLayerKind::Media;
+        };
+        bool any = false;
+        for (std::size_t i = 1; i < col.cells.size(); ++i)
+            any = any || (feeds(i) && col.cells[i].dz > 0);
+        auto takes = [&](std::size_t i) { return !any || feeds(i); }; // no MEDIA: every porous cell
         double thickness = 0;
         for (std::size_t i = 1; i < col.cells.size(); ++i)
-            thickness += col.cells[i].dz;
+            if (takes(i))
+                thickness += col.cells[i].dz;
         for (std::size_t i = 1; i < col.cells.size(); ++i)
-            col.cells[i].potential_et = demand * col.cells[i].dz / thickness;
+            if (takes(i))
+                col.cells[i].potential_et = demand * col.cells[i].dz / thickness;
     }
     const int us = ucf::getUnitSystem(static_cast<int>(ctx.options.flow_units));
     if (st.lid[r].bottom == LidNodeBottom::Current &&
@@ -265,7 +280,8 @@ richards::Column column(const SimulationContext& ctx, int r, double dt, double e
     return col;
 }
 RichardsNodeDraft draft(const SimulationContext& ctx, int r, const richards::Column& col,
-                        const richards::Report& report, double dt, double completed, bool mesh) {
+                        const richards::Report& report, double dt, double completed, bool mesh,
+                        const VegetationPlan* plan) {
     const auto& st = ctx.node_subtypes.storages;
     RichardsNodeDraft d;
     d.row = r;
@@ -278,10 +294,13 @@ RichardsNodeDraft draft(const SimulationContext& ctx, int r, const richards::Col
     s.quality_transfers.clear();
     const double capture =
         mesh ? report.inflow / cubic_metres : std::max(0., ctx.nodes.lat_flow[d.node]) * dt;
+    // The canopy (vegetation law, standalone route only) takes its share of the captured inflow
+    // before the column sees it; the rest reaches the surface water.
+    const double intercepted = plan ? plan->intercepted : 0.;
     s.captured_flow = capture / dt;
-    s.treated_volume += capture;
-    if (!mesh && capture > 0)
-        s.quality_transfers.push_back({-2, -1, capture});
+    s.treated_volume += capture - intercepted;
+    if (!mesh && capture - intercepted > 0)
+        s.quality_transfers.push_back({-2, -1, capture - intercepted});
     d.lat_flow = ctx.nodes.lat_flow[d.node] - s.captured_flow;
     d.volume = col.water[0] / cubic_metres;
     for (std::size_t i = 1; i < col.water.size(); ++i)
@@ -290,6 +309,15 @@ RichardsNodeDraft draft(const SimulationContext& ctx, int r, const richards::Col
         s.quality_transfers.push_back(
             {t.from == 0 ? -1 : t.from, t.to == 0 ? -1 : t.to, t.volume / cubic_metres});
     s.evap_volume = s.richards_report.evaporation / cubic_metres;
+    s.veg_law = vegetationPlan(ctx, r, dt, 0., false).active;
+    if (s.veg_law)
+        s.transp_total += s.evap_volume;
+    if (plan && plan->active) {
+        s.canopy_volume = std::max(
+            0., s.canopy_volume + plan->intercepted - plan->canopy_evap - plan->leaf_drop);
+        s.canopy_evap_total += plan->canopy_evap;
+        s.evap_volume += plan->canopy_evap;
+    }
     s.richards_bottom_loss =
         mesh ? 0 : std::max(0., s.richards_report.bottom_volume) / cubic_metres;
     refresh(s, layers(ctx, st.lid[r].control), ctx.node_names.name_of(d.node));
@@ -370,10 +398,14 @@ void prepareRichardsStep(SimulationContext& ctx, double dt, double evaporation,
     std::vector<int> rows;
     columns.reserve(st.count());
     rows.reserve(st.count());
+    std::vector<detail::VegetationPlan> plans;
+    plans.reserve(st.count());
     for (int r = 0; r < st.count(); ++r)
         if (st.lid_state[r].richards && st.lid[r].bottom != LidNodeBottom::MeshAquifer) {
+            detail::irrigateRichards(ctx, r); // UrbanEVA IRRIGATION row (fork), before the column
             rows.push_back(r);
-            columns.push_back(detail::column(ctx, r, dt, evaporation));
+            plans.push_back(detail::vegetationPlan(ctx, r, dt, evaporation, true));
+            columns.push_back(detail::column(ctx, r, dt, evaporation, false, &plans.back()));
         }
     if (columns.empty())
         return;
@@ -389,7 +421,8 @@ void prepareRichardsStep(SimulationContext& ctx, double dt, double evaporation,
     std::vector<detail::RichardsNodeDraft> drafts;
     for (std::size_t a = 0; a < rows.size(); ++a)
         drafts.push_back(
-            detail::draft(ctx, rows[a], columns[a], reports[a], dt, ctx.current_time + dt));
+            detail::draft(ctx, rows[a], columns[a], reports[a], dt, ctx.current_time + dt, false,
+                          &plans[a]));
     for (auto& d : drafts)
         detail::publish(ctx, std::move(d));
 }

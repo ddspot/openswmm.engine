@@ -16,6 +16,36 @@ namespace openswmm::lidnode::detail {
 // Shared geometry/material conversion and private publication draft. All node
 // geometry stays in canonical feet; kernel columns and reports are SI.
 /**
+ * @brief One step of the UrbanEVA vegetation law on a Richards LID node (fork rows, urbaneva).
+ *
+ * Built from the state before the step, so the column and its publication see the same numbers.
+ * All volumes are native ft3 over the step. Inactive (all zero) without a VEGETAT row.
+ */
+struct VegetationPlan {
+    bool active = false;
+    double soil_demand = 0;  ///< Es + Et: the demand drawn from the column (pond, then MEDIA)
+    double intercepted = 0;  ///< lateral inflow taken onto the canopy (Braden I-3)
+    double canopy_evap = 0;  ///< Ei from the canopy store
+    double leaf_drop = 0;    ///< canopy water returned to the surface in a leafless month
+};
+/**
+ * @brief Plan the vegetation law for one Richards row over dt.
+ *
+ * Same law as the classical node LID: Ep = E · Fevap · Ks(season) · Kc; Braden interception;
+ * Ei = Ep · SCF · f; Es = (1 − SCF) · Ep · sqrt(min(w/nFC, 1)); Et = (SCF · Ep − Ei) · (1 − f),
+ * with w the relative plant-available water of the MEDIA cells.
+ *
+ * @param[in] canopy False leaves out the canopy store (Ei = 0, no interception): the Mesh-aquifer
+ *     route builds one column per window and checks its forcing against the lateral inflow.
+ */
+VegetationPlan vegetationPlan(const SimulationContext& ctx, int row, double dt, double evaporation,
+                              bool canopy);
+/**
+ * @brief Apply the IRRIGATION row to a Richards row: the daily check on the MEDIA water; the dose
+ *     leaves the source storage node and lands on the node's surface water.
+ */
+void irrigateRichards(SimulationContext& ctx, int row);
+/**
  * @brief Convert one initialized native node stack to an owned SI Richards column.
  *
  * Uses exact ft-to-SI constants, applies nonnegative monthly conductivity factor, splits one ET
@@ -30,11 +60,12 @@ namespace openswmm::lidnode::detail {
  * @param[in] evaporation Finite potential evaporation in native ft/s.
  * @param[in] continuous True supplies positive lateral inflow as an SI rate; false pre-adds its dt
  *     volume to surface water.
+ * @param[in] plan Optional vegetation plan; without one a VEGETAT row gets a canopy-free plan.
  * @return Owned column with geometry/pressure in metres, water in m3, Ks in m/s and seconds
  *     unchanged.
  */
 richards::Column column(const SimulationContext& ctx, int row, double dt, double evaporation,
-                        bool continuous = false);
+                        bool continuous = false, const VegetationPlan* plan = nullptr);
 struct RichardsNodeDraft {
     int row = -1, node = -1;
     LidNodeState state;
@@ -61,7 +92,7 @@ struct RichardsNodeDraft {
  */
 RichardsNodeDraft draft(const SimulationContext& ctx, int row, const richards::Column& col,
                         const richards::Report& report, double dt, double completed,
-                        bool mesh = false);
+                        bool mesh = false, const VegetationPlan* plan = nullptr);
 /**
  * @brief Publish one fully prepared native Richards state without throwing.
  *
