@@ -101,6 +101,7 @@ template <bool Packed> struct Batch {
         N,
         L,
         SpecificStorage,
+        EtRamp,
         CoefficientCount
     };
     std::vector<double> coefficients;
@@ -120,7 +121,8 @@ template <bool Packed> struct Batch {
                         field(Ks),
                         field(Wilting),
                         field(PotentialEt),
-                        {field(ThetaR), field(Alpha), field(N), field(L), field(SpecificStorage)}};
+                        {field(ThetaR), field(Alpha), field(N), field(L), field(SpecificStorage)},
+                        field(EtRamp)};
         } else {
             return static_cast<const Cell&>(columns[a]->cells[k]);
         }
@@ -162,7 +164,8 @@ template <bool Packed> struct Batch {
                                              cell.material.alpha,
                                              cell.material.n,
                                              cell.material.l,
-                                             cell.material.specific_storage};
+                                             cell.material.specific_storage,
+                                             cell.et_ramp};
                     for (int p = 0; p < CoefficientCount; ++p)
                         coefficients[p * y.size() + i] = values[p];
                 }
@@ -215,7 +218,8 @@ template <bool Packed> struct Batch {
                                    : std::max(0.0, w[i]) / (c.area * c.theta_s));
                 K[i] = k ? conductivity(c.material, c.Ks, head[i] - c.z) : 0.0;
                 double stress = k ? std::clamp((w[i] / c.volume - c.wilting) /
-                                                   std::max(c.theta_s - c.wilting, 1.e-12),
+                                                   std::max(c.et_ramp * (c.theta_s - c.wilting),
+                                                            1.e-12),
                                                0.0, 1.0)
                                   : std::clamp(w[i] / (c.area * c.theta_s * 1.e-6), 0.0, 1.0);
                 const double e = c.potential_et * stress;
@@ -593,6 +597,7 @@ std::vector<Report> advance(std::vector<Column*>& columns, double dt) {
                 !std::isfinite(cell.theta_s) || cell.theta_s <= 0 || cell.theta_s > 1 ||
                 !std::isfinite(cell.wilting) || cell.wilting < 0 || cell.wilting >= cell.theta_s ||
                 !std::isfinite(cell.potential_et) || cell.potential_et < 0 ||
+                !std::isfinite(cell.et_ramp) || cell.et_ramp <= 0 || cell.et_ramp > 1 ||
                 !std::isfinite(c->water[k]) ||
                 (k ? (!valid(cell.material, cell.theta_s) ||
                       c->water[k] <= cell.material.theta_r * cell.volume)

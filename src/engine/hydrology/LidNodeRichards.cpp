@@ -267,8 +267,13 @@ richards::Column column(const SimulationContext& ctx, int r, double dt, double e
             if (takes(i))
                 thickness += col.cells[i].dz;
         for (std::size_t i = 1; i < col.cells.size(); ++i)
-            if (takes(i))
+            if (takes(i)) {
                 col.cells[i].potential_et = demand * col.cells[i].dz / thickness;
+                // The law's demand already carries the Es-2 stress; the column only stops
+                // the draw at wilting (as the classical path: "never below wilting point").
+                if (veg.active)
+                    col.cells[i].et_ramp = .02;
+            }
     }
     const int us = ucf::getUnitSystem(static_cast<int>(ctx.options.flow_units));
     if (st.lid[r].bottom == LidNodeBottom::Current &&

@@ -32,6 +32,11 @@ struct Cell {
     // contact footprint. Porous theta_s is saturated pore water content.
     double theta_s = 1.0, Ks = 0.0, wilting = 0.0, potential_et = 0.0;
     Material material;
+    // Porous ET stress ramps linearly from wilting over this fraction of
+    // (theta_s - wilting); 1 is the full-range ramp. A smaller value leaves
+    // the stress to the caller's demand and only stops ET at wilting (the
+    // UrbanEVA vegetation law, fork rows).
+    double et_ramp = 1.0;
 };
 enum class Bottom { Sealed, FreeDrainage, Head };
 struct Column {
